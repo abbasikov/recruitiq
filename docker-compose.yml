@@ -1,0 +1,64 @@
+version: "3.9"
+
+services:
+  postgres:
+    image: pgvector/pgvector:pg17
+    container_name: recruitiq_postgres
+    environment:
+      POSTGRES_USER: recruitiq
+      POSTGRES_PASSWORD: recruitiq_pass
+      POSTGRES_DB: recruitiq
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+    ports:
+      - "5432:5432"
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U recruitiq -d recruitiq"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+
+  backend:
+    build:
+      context: ./backend
+      dockerfile: Dockerfile
+    container_name: recruitiq_backend
+    environment:
+      DATABASE_URL: postgresql://recruitiq:recruitiq_pass@postgres:5432/recruitiq
+      JWT_SECRET: super-secret-jwt-key-change-in-production-min-32-chars
+      JWT_REFRESH_SECRET: super-secret-refresh-key-change-in-production-min-32-chars
+      OPENAI_API_KEY: ${OPENAI_API_KEY:-}
+      STORAGE_TYPE: local
+      STORAGE_PATH: /app/uploads
+      ALLOWED_ORIGINS: http://localhost:3000,http://127.0.0.1:3000
+      ENVIRONMENT: development
+    volumes:
+      - uploads_data:/app/uploads
+      - ./backend:/app
+    ports:
+      - "8000:8000"
+    depends_on:
+      postgres:
+        condition: service_healthy
+    command: >
+      sh -c "
+        alembic upgrade head &&
+        python seed.py &&
+        uvicorn app.main:app --host 0.0.0.0 --port 8000 --reload
+      "
+
+  frontend:
+    build:
+      context: ./frontend
+      dockerfile: Dockerfile
+    container_name: recruitiq_frontend
+    environment:
+      NEXT_PUBLIC_API_URL: http://localhost:8000/api/v1
+    ports:
+      - "3000:3000"
+    depends_on:
+      - backend
+
+volumes:
+  postgres_data:
+  uploads_data:
